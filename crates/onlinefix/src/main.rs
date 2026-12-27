@@ -61,6 +61,8 @@ fn main() {
                     view.update(cx, |view, cx| view.add_path_on_start(path, cx));
                 } else if should_scan {
                     view.update(cx, |view, cx| view.scan_configured(cx));
+                } else {
+                    view.update(cx, |view, cx| view.fetch_missing_covers(cx));
                 }
                 view
             },

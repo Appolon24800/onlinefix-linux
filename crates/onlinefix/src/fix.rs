@@ -29,7 +29,10 @@ pub struct FixDetection {
 
 impl FixDetection {
     pub fn is_fix_game(&self) -> bool {
-        self.kind != FixKind::Unknown || !self.files.is_empty()
+        // Override lists and generic Wine DLLs are common in every Proton
+        // installation.  Only an identified fix marker makes a directory a
+        // game candidate.
+        self.kind != FixKind::Unknown
     }
 }
 
@@ -159,6 +162,9 @@ pub fn detect_and_prepare(root: &Path) -> Result<FixDetection> {
                 .and_then(|value| value.to_str())
                 .unwrap_or_default();
             overrides.insert(format!("{}=n,b", stem.to_ascii_lowercase()));
+            if lower_name.starts_with("onlinefix") && detection.kind == FixKind::Unknown {
+                detection.kind = FixKind::OnlineFix;
+            }
         }
     }
 

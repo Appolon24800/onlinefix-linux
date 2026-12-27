@@ -80,6 +80,7 @@ impl LauncherView {
                     self.add_game(game);
                     self.save();
                     self.status = "Game added from the command line".to_owned();
+                    self.fetch_missing_covers(cx);
                 }
                 Err(error) => self.status = format!("Could not add game: {error:#}"),
             }
@@ -131,6 +132,7 @@ impl LauncherView {
                             "Found {count} fix game{}",
                             if count == 1 { "" } else { "s" }
                         );
+                        view.fetch_missing_covers(cx);
                     }
                     Err(error) => {
                         view.status = format!("Scan failed: {error:#}");
@@ -225,10 +227,87 @@ impl LauncherView {
                         view.add_game(game);
                         view.save();
                         view.status = format!("Added {name}");
+                        view.fetch_missing_covers(cx);
                     }
                     Err(error) => {
                         view.status = format!("Could not add game: {error:#}");
                     }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn fetch_missing_covers(&mut self, cx: &mut Context<Self>) {
+        let cache_dir = self
+            .storage
+            .config_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("covers");
+        let games = self
+            .config
+            .games
+            .iter()
+            .filter(|game| game.banner.as_ref().is_none_or(|path| !path.is_file()))
+            .map(|game| {
+                (
+                    game.id.clone(),
+                    game.name.clone(),
+                    game.root.clone(),
+                    game.steam_app_id.or(game.fake_steam_id),
+                )
+            })
+            .collect::<Vec<_>>();
+        if games.is_empty() {
+            return;
+        }
+        self.status = format!(
+            "Looking up artwork for {} game{}...",
+            games.len(),
+            if games.len() == 1 { "" } else { "s" }
+        );
+        cx.notify();
+        let entity = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let results = cx
+                .background_spawn(async move {
+                    games
+                        .into_iter()
+                        .map(|(id, name, root, app_id)| {
+                            let result = crate::metadata::fetch_cover_for_game(
+                                &name, &root, app_id, &cache_dir,
+                            );
+                            (id, result)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            entity.update(cx, |view, cx| {
+                let mut found = 0;
+                for (id, result) in results {
+                    match result {
+                        Ok((app_id, path)) => {
+                            if let Some(game) =
+                                view.config.games.iter_mut().find(|game| game.id == id)
+                            {
+                                game.banner = Some(path);
+                                game.steam_app_id.get_or_insert(app_id);
+                                found += 1;
+                            }
+                        }
+                        Err(error) => log::debug!("artwork lookup failed for {id}: {error:#}"),
+                    }
+                }
+                if found > 0 {
+                    view.save();
+                    view.status = format!(
+                        "Loaded artwork for {found} game{}",
+                        if found == 1 { "" } else { "s" }
+                    );
+                } else {
+                    view.status = "No matching Steam artwork found".to_owned();
                 }
                 cx.notify();
             });

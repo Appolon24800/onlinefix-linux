@@ -22,10 +22,14 @@ pub fn scan_paths(paths: &[PathBuf]) -> Result<Vec<GameCandidate>> {
         if !path.is_dir() {
             continue;
         }
+        if is_proton_internal(path) {
+            continue;
+        }
         for entry in WalkDir::new(path)
             .follow_links(true)
             .max_depth(8)
             .into_iter()
+            .filter_entry(|entry| !is_proton_internal(entry.path()))
             .filter_map(Result::ok)
             .filter(|entry| entry.file_type().is_file())
         {
@@ -87,16 +91,56 @@ fn is_game_executable(path: &Path) -> bool {
     !(lower.starts_with("unins")
         || lower.starts_with("unitycrashhandler")
         || lower.starts_with("crashreportclient")
-        || lower == "launcher.exe")
+        || lower == "launcher.exe"
+        || lower == "createdump.exe"
+        || lower == "epicwebhelper.exe"
+        || lower == "start_protected_game.exe"
+        || lower == "fortnitebootstrapper.exe"
+        || lower == "fortnitelauncher.exe"
+        || lower == "easyanticheat_eos_setup.exe")
+}
+
+fn is_proton_internal(path: &Path) -> bool {
+    path.components().any(|component| {
+        let Some(component) = component.as_os_str().to_str() else {
+            return false;
+        };
+        let component = component.to_ascii_lowercase();
+        component == "compatibilitytools.d"
+            || component == "fakedlls"
+            || component == "cachyos"
+            || component == "pfx"
+            || component == "default_pfx"
+            || component == "drive_c"
+            || component == "system32"
+            || component == "syswow64"
+            || component.starts_with("proton")
+            || component.starts_with("umu-proton")
+    })
 }
 
 fn display_name(root: &Path, executable: &Path) -> String {
-    root.file_name()
+    let name = root
+        .file_name()
         .or_else(|| executable.file_stem())
         .and_then(|value| value.to_str())
         .filter(|value| !value.is_empty())
-        .unwrap_or("Game")
-        .to_owned()
+        .unwrap_or("Game");
+    if !matches!(name.to_ascii_lowercase().as_str(), "game" | "win64") {
+        return name.to_owned();
+    }
+    for ancestor in root.ancestors().skip(1) {
+        let Some(name) = ancestor.file_name().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if !matches!(
+            name.to_ascii_lowercase().as_str(),
+            "game" | "win64" | "binaries" | "engine" | "fortnitegame"
+        ) {
+            return name.to_owned();
+        }
+    }
+    name.to_owned()
 }
 
 #[cfg(test)]
@@ -116,5 +160,24 @@ mod tests {
         let results = scan_paths(&[dir.path().to_path_buf()]).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].name, "My Game");
+    }
+
+    #[test]
+    fn ignores_proton_fakedlls_as_games() {
+        let dir = tempdir().unwrap();
+        let proton = dir.path().join("Proton 11.0/dist/lib/wine/fakedlls");
+        fs::create_dir_all(&proton).unwrap();
+        fs::write(proton.join("tasklist.exe"), b"exe").unwrap();
+        fs::write(proton.join("winmm.dll"), b"dll").unwrap();
+        assert!(scan_paths(&[dir.path().to_path_buf()]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn uses_parent_name_for_generic_binary_directories() {
+        let root = Path::new("/games/ELDEN RING/Game");
+        assert_eq!(
+            display_name(root, &root.join("eldenring.exe")),
+            "ELDEN RING"
+        );
     }
 }
