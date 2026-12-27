@@ -82,7 +82,7 @@ pub fn default_scan_paths() -> Vec<PathBuf> {
     let Some(home) = dirs::home_dir() else {
         return Vec::new();
     };
-    let candidates = [
+    let mut candidates = vec![
         home.join("Games"),
         home.join("games"),
         home.join(".steam/steam/steamapps/common"),
@@ -90,6 +90,27 @@ pub fn default_scan_paths() -> Vec<PathBuf> {
         home.join(".local/share/Steam/steamapps/common"),
         home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common"),
     ];
+    for vdf in [
+        home.join(".steam/steam/steamapps/libraryfolders.vdf"),
+        home.join(".steam/root/steamapps/libraryfolders.vdf"),
+        home.join(".local/share/Steam/steamapps/libraryfolders.vdf"),
+    ] {
+        if let Ok(source) = std::fs::read_to_string(vdf) {
+            for line in source.lines() {
+                let mut parts = line.split('\"');
+                let Some(key) = parts.nth(1) else { continue };
+                let Some(value) = parts.next().and_then(|_| parts.next()) else {
+                    continue;
+                };
+                if key == "path" {
+                    candidates
+                        .push(PathBuf::from(value.replace("\\\\", "/")).join("steamapps/common"));
+                }
+            }
+        }
+    }
+    candidates.sort();
+    candidates.dedup();
     candidates
         .into_iter()
         .filter(|path| path.is_dir())

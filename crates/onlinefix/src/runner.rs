@@ -73,6 +73,41 @@ pub fn find_steam_runtime() -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+pub fn utility_spec(game: &Game, launcher: &LauncherConfig, utility: &str) -> Result<LaunchSpec> {
+    let proton_name = game.proton_name(launcher);
+    let proton_path = resolve_proton(launcher, proton_name)
+        .with_context(|| format!("Proton runner '{proton_name}' was not found"))?;
+    let executable = proton_path.join("files/bin").join(utility);
+    if !executable.is_file() {
+        bail!(
+            "Wine utility '{utility}' was not found in {}",
+            proton_path.display()
+        );
+    }
+    let prefix = game.prefix(launcher);
+    fs::create_dir_all(&prefix).with_context(|| format!("creating {}", prefix.display()))?;
+    let mut environment = BTreeMap::new();
+    environment.insert(
+        "STEAM_COMPAT_DATA_PATH".to_owned(),
+        prefix.to_string_lossy().into_owned(),
+    );
+    environment.insert(
+        "STEAM_COMPAT_CLIENT_INSTALL_PATH".to_owned(),
+        dirs::home_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".steam/steam")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    environment.insert("WINEDEBUG".to_owned(), "-all".to_owned());
+    Ok(LaunchSpec {
+        program: executable,
+        args: Vec::new(),
+        cwd: game.root.clone(),
+        environment,
+    })
+}
+
 pub fn stop_game(game: &Game, launcher: &LauncherConfig) -> Result<()> {
     let proton_name = game.proton_name(launcher);
     let proton_path = resolve_proton(launcher, proton_name)

@@ -73,6 +73,28 @@ impl LauncherView {
         cx.notify();
     }
 
+    pub(crate) fn add_path_on_start(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if path.is_file() {
+            match self.game_from_executable(path) {
+                Ok(game) => {
+                    self.add_game(game);
+                    self.save();
+                    self.status = "Game added from the command line".to_owned();
+                }
+                Err(error) => self.status = format!("Could not add game: {error:#}"),
+            }
+            cx.notify();
+            return;
+        }
+        if path.is_dir() {
+            self.config.launcher.scan_paths.push(path);
+            self.scan_configured(cx);
+        } else {
+            self.status = "The command-line path does not exist".to_owned();
+            cx.notify();
+        }
+    }
+
     pub(crate) fn scan_configured(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -146,6 +168,30 @@ impl LauncherView {
                     view.config.launcher.scan_paths.push(path);
                     view.save();
                 }
+                view.scan_configured(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn choose_prefix_folder(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(SharedString::from(
+                "Choose an existing Proton prefix or game folder",
+            )),
+        });
+        let entity = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let path = match receiver.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => None,
+            };
+            let Some(path) = path else { return };
+            entity.update(cx, |view, cx| {
+                view.config.launcher.scan_paths.push(path);
                 view.scan_configured(cx);
             });
         })
@@ -275,6 +321,7 @@ impl LauncherView {
         cx.notify();
 
         let request_steam = self.config.launcher.request_steam;
+        let started_at = unix_now();
         let entity = cx.entity();
         cx.spawn(async move |_, cx| {
             let result = cx
@@ -288,6 +335,13 @@ impl LauncherView {
                 })
                 .await;
             entity.update(cx, |view, cx| {
+                let elapsed = unix_now().saturating_sub(started_at);
+                if let Some(id) = view.selected_game.clone()
+                    && let Some(game) = view.config.games.iter_mut().find(|game| game.id == id)
+                {
+                    game.time_spent_seconds = game.time_spent_seconds.saturating_add(elapsed);
+                    view.save();
+                }
                 view.status = match result {
                     Ok(status) => format!("Game exited with {status}"),
                     Err(error) => format!("Launch failed: {error:#}"),
@@ -336,6 +390,65 @@ impl LauncherView {
                     }
                     Err(error) => view.status = format!("Artwork lookup failed: {error:#}"),
                 }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn remove_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selected_game.clone() else {
+            return;
+        };
+        self.config.games.retain(|game| game.id != id);
+        self.selected_game = self.config.games.first().map(|game| game.id.clone());
+        self.save();
+        self.status = "Game removed from the library".to_owned();
+        cx.notify();
+    }
+
+    fn run_utility(&mut self, utility: &str, cx: &mut Context<Self>) {
+        let utility_name = utility.to_owned();
+        let Some(game) = self.selected().cloned() else {
+            self.status = "Choose a game first".to_owned();
+            cx.notify();
+            return;
+        };
+        let spec = match runner::utility_spec(&game, &self.config.launcher, &utility_name) {
+            Ok(spec) => spec,
+            Err(error) => {
+                self.status = format!("Cannot run {utility}: {error:#}");
+                cx.notify();
+                return;
+            }
+        };
+        let log_path = match new_log_path(
+            &self.storage.config_path,
+            &format!("{}-{utility_name}", game.name),
+            unix_now(),
+        ) {
+            Ok(path) => path,
+            Err(error) => {
+                self.status = format!("Cannot create utility log: {error:#}");
+                cx.notify();
+                return;
+            }
+        };
+        self.status = format!("Running {utility_name}");
+        cx.notify();
+        let entity = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let child = start(&spec)?;
+                    run_and_capture(child, &spec, &log_path)
+                })
+                .await;
+            entity.update(cx, |view, cx| {
+                view.status = match result {
+                    Ok(status) => format!("{utility_name} exited with {status}"),
+                    Err(error) => format!("{utility_name} failed: {error:#}"),
+                };
                 cx.notify();
             });
         })
@@ -473,6 +586,10 @@ impl LauncherView {
             .child(action_button("Add folder", false, move |_, _, cx| {
                 folder.update(cx, |view, cx| view.choose_folder(cx));
             }))
+            .child(action_button("Import prefix", false, {
+                let prefix = entity.clone();
+                move |_, _, cx| prefix.update(cx, |view, cx| view.choose_prefix_folder(cx))
+            }))
             .child(action_button("Add executable", false, move |_, _, cx| {
                 executable.update(cx, |view, cx| view.choose_executable(cx));
             }))
@@ -594,7 +711,11 @@ impl LauncherView {
                         "Overlay",
                         if game.steam_overlay { "On" } else { "Off" },
                     ))
-                    .child(detail_row("Launches", game.launch_count.to_string())),
+                    .child(detail_row("Launches", game.launch_count.to_string()))
+                    .child(detail_row(
+                        "Played",
+                        format_duration(game.time_spent_seconds),
+                    )),
             )
             .child(action_button("Play", true, move |_, _, cx| {
                 play.update(cx, |view, cx| {
@@ -617,6 +738,10 @@ impl LauncherView {
             .child(action_button("Fetch cover", false, {
                 let cover = entity.clone();
                 move |_, _, cx| cover.update(cx, |view, cx| view.fetch_cover(cx))
+            }))
+            .child(action_button("Remove from library", false, {
+                let remove = entity.clone();
+                move |_, _, cx| remove.update(cx, |view, cx| view.remove_selected(cx))
             }))
             .child(action_button("Game settings", false, move |_, _, cx| {
                 settings.update(cx, |view, cx| {
@@ -805,6 +930,25 @@ impl LauncherView {
                     .child(action_button("Open prefix", false, move |_, _, cx| {
                         cx.open_url(&format!("file://{}", prefix_path.display()));
                     })),
+            )
+            .child(
+                div().flex().flex_wrap().gap_2().children(
+                    [
+                        ("winecfg", "Winecfg"),
+                        ("regedit", "Regedit"),
+                        ("taskmgr", "Task manager"),
+                        ("explorer", "Explorer"),
+                        ("cmd", "Command prompt"),
+                        ("control", "Control panel"),
+                    ]
+                    .into_iter()
+                    .map(|(utility, label)| {
+                        let view = entity.clone();
+                        action_button(label, false, move |_, _, cx| {
+                            view.update(cx, |view, cx| view.run_utility(utility, cx))
+                        })
+                    }),
+                ),
             )
             .child(action_button("Back to library", false, move |_, _, cx| {
                 back.update(cx, |view, cx| {
@@ -1038,6 +1182,16 @@ fn game_card(
                     ),
                 ),
         )
+}
+
+fn format_duration(seconds: u64) -> String {
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    if hours > 0 {
+        format!("{hours}h {minutes}m")
+    } else {
+        format!("{minutes}m")
+    }
 }
 
 fn detail_row(label: &str, value: impl Into<String>) -> impl gpui::IntoElement {

@@ -31,7 +31,7 @@ cargo test --workspace --locked
 cargo build --release --workspace --locked
 ```
 
-The release binary is `target/release/onlinefix-linux`.
+The release binary is `target/release/onlinefix-linux`. A game executable or folder can be added from a script with `onlinefix-linux --add-path=/path/to/game`. Desktop shortcuts use the `--game-id` option.
 
 ## Packaging
 

@@ -20,9 +20,15 @@ fn main() {
         log::warn!("cannot load launcher configuration: {error:#}");
         crate::storage::default_config()
     });
-    let selected_game = std::env::args()
-        .skip(1)
-        .find_map(|argument| argument.strip_prefix("--game-id=").map(str::to_owned));
+    let mut selected_game = None;
+    let mut add_path = None;
+    for argument in std::env::args().skip(1) {
+        if let Some(value) = argument.strip_prefix("--game-id=") {
+            selected_game = Some(value.to_owned());
+        } else if let Some(value) = argument.strip_prefix("--add-path=") {
+            add_path = Some(std::path::PathBuf::from(value));
+        }
+    }
     let storage_for_window = storage.clone();
 
     application().run(move |cx: &mut App| {
@@ -50,7 +56,9 @@ fn main() {
                         selected_game.clone(),
                     )
                 });
-                if should_scan {
+                if let Some(path) = add_path.clone() {
+                    view.update(cx, |view, cx| view.add_path_on_start(path, cx));
+                } else if should_scan {
                     view.update(cx, |view, cx| view.scan_configured(cx));
                 }
                 view
