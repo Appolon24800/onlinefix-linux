@@ -468,6 +468,26 @@ impl LauncherView {
         cx.notify();
     }
 
+    fn install_latest_proton(&mut self, cx: &mut Context<Self>) {
+        let directory = self.config.launcher.protons_path.clone();
+        self.status = "Downloading the latest GE-Proton".to_owned();
+        cx.notify();
+        let entity = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_spawn(async move { crate::proton::install_latest(&directory) })
+                .await;
+            entity.update(cx, |view, cx| {
+                view.status = match result {
+                    Ok(path) => format!("Installed {}", path.display()),
+                    Err(error) => format!("Proton download failed: {error:#}"),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn set_default_proton(&mut self, proton: String, cx: &mut Context<Self>) {
         self.config.launcher.default_proton = proton.clone();
         self.save();
@@ -1005,6 +1025,10 @@ impl LauncherView {
                 "Proton directory",
                 self.config.launcher.protons_path.display().to_string(),
             ))
+            .child(action_button("Install latest GE-Proton", false, {
+                let proton = entity.clone();
+                move |_, _, cx| proton.update(cx, |view, cx| view.install_latest_proton(cx))
+            }))
             .child(setting_row(
                 "Prefix directory",
                 self.config.launcher.prefixes_path.display().to_string(),

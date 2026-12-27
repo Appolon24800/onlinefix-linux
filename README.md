@@ -35,7 +35,7 @@ The release binary is `target/release/onlinefix-linux`. A game executable or fol
 
 ## Packaging
 
-Packaging files are under `packaging/`.
+Packaging files are under `packaging/`. Tagged builds also produce a standalone release archive through GitHub Actions.
 
 - AUR uses `packaging/aur/PKGBUILD`.
 - Flatpak uses `packaging/flatpak/com.appolon.OnlineFixLinux.yml`.

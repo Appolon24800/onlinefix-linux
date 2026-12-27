@@ -3,6 +3,7 @@ mod fix;
 mod logging;
 mod metadata;
 mod model;
+mod proton;
 mod runner;
 mod storage;
 mod ui;
