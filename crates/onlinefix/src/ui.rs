@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, InteractiveElement, PathPromptOptions, Render,
-    SharedString, Window, div, img, prelude::*, px, rgb, rgba, uniform_list,
+    App, AppContext as _, Context, Entity, ObjectFit, PathPromptOptions, Render, SharedString,
+    Window, div, img, prelude::*, px, rgb, rgba, uniform_list,
 };
 
 use crate::discovery::{candidate_to_game, scan_paths};
@@ -621,24 +621,29 @@ impl LauncherView {
 }
 
 impl Render for LauncherView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let viewport_width = f32::from(window.viewport_size().width);
         let entity = cx.entity();
         let screen = match self.screen {
-            Screen::Library => self.library(entity.clone(), cx).into_any_element(),
+            Screen::Library => self
+                .library(entity.clone(), viewport_width)
+                .into_any_element(),
             Screen::Settings => self.settings(entity.clone()).into_any_element(),
             Screen::Logs => self.logs(entity.clone()).into_any_element(),
             Screen::GameSettings => self.game_settings(entity.clone()).into_any_element(),
         };
         div()
             .size_full()
+            .flex()
+            .flex_col()
             .bg(rgb(BG))
             .text_color(rgb(TEXT))
             .font_family("Inter")
-            .child(self.top_bar(entity.clone()))
+            .child(self.top_bar(entity.clone(), viewport_width))
             .child(screen)
             .child(
                 div()
-                    .h(px(28.))
+                    .min_h(px(28.))
                     .flex()
                     .items_center()
                     .px_5()
@@ -650,63 +655,75 @@ impl Render for LauncherView {
 }
 
 impl LauncherView {
-    fn top_bar(&self, entity: Entity<Self>) -> impl gpui::IntoElement {
+    fn top_bar(&self, entity: Entity<Self>, viewport_width: f32) -> impl gpui::IntoElement {
         let scan = entity.clone();
         let folder = entity.clone();
         let executable = entity.clone();
         let settings = entity.clone();
         let logs = entity.clone();
-        div()
-            .h(px(68.))
+        let wide = viewport_width >= 1_100.;
+        let mut bar = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .px_5()
+            .py_2()
+            .min_h(px(68.))
+            .overflow_hidden()
             .border_b_1()
             .border_color(rgba(0xffffff12))
-            .bg(rgba(0x171719cc))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .w(px(250.))
-                    .child(div().text_size(px(20.)).child("OnlineFix Linux"))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(MUTED))
-                            .child("Game launcher"),
-                    ),
-            )
-            .child(div().flex_1())
-            .child(action_button("Scan", false, move |_, _, cx| {
-                scan.update(cx, |view, cx| view.scan_configured(cx));
-            }))
-            .child(action_button("Add folder", false, move |_, _, cx| {
-                folder.update(cx, |view, cx| view.choose_folder(cx));
-            }))
-            .child(action_button("Import prefix", false, {
-                let prefix = entity.clone();
-                move |_, _, cx| prefix.update(cx, |view, cx| view.choose_prefix_folder(cx))
-            }))
-            .child(action_button("Add executable", false, move |_, _, cx| {
-                executable.update(cx, |view, cx| view.choose_executable(cx));
-            }))
-            .child(action_button("Logs", false, move |_, _, cx| {
-                logs.update(cx, |view, cx| {
-                    view.screen = Screen::Logs;
-                    cx.notify();
-                });
-            }))
-            .child(action_button("Settings", true, move |_, _, cx| {
-                settings.update(cx, |view, cx| {
-                    view.screen = Screen::Settings;
-                    cx.notify();
-                });
-            }))
+            .bg(rgba(0x171719cc));
+        bar = bar.child(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .w(px(if wide { 250. } else { 180. }))
+                .child(
+                    div()
+                        .text_size(px(if wide { 20. } else { 17. }))
+                        .child("OnlineFix Linux"),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(MUTED))
+                        .child("Game launcher"),
+                ),
+        );
+        if wide {
+            bar = bar.child(div().flex_1());
+        }
+        bar.child(action_button("Scan", false, move |_, _, cx| {
+            scan.update(cx, |view, cx| view.scan_configured(cx));
+        }))
+        .child(action_button("Add folder", false, move |_, _, cx| {
+            folder.update(cx, |view, cx| view.choose_folder(cx));
+        }))
+        .child(action_button("Import prefix", false, {
+            let prefix = entity.clone();
+            move |_, _, cx| prefix.update(cx, |view, cx| view.choose_prefix_folder(cx))
+        }))
+        .child(action_button("Add executable", false, move |_, _, cx| {
+            executable.update(cx, |view, cx| view.choose_executable(cx));
+        }))
+        .child(action_button("Logs", false, move |_, _, cx| {
+            logs.update(cx, |view, cx| {
+                view.screen = Screen::Logs;
+                cx.notify();
+            });
+        }))
+        .child(action_button("Settings", true, move |_, _, cx| {
+            settings.update(cx, |view, cx| {
+                view.screen = Screen::Settings;
+                cx.notify();
+            });
+        }))
     }
 
-    fn library(&self, entity: Entity<Self>, _cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn library(&self, entity: Entity<Self>, viewport_width: f32) -> impl gpui::IntoElement {
+        let layout = responsive_grid_layout(viewport_width);
         if self.config.games.is_empty() {
             let empty = div()
                 .flex()
@@ -726,26 +743,36 @@ impl LauncherView {
                 .flex_1()
                 .min_h_0()
                 .child(empty)
-                .child(self.detail(entity));
+                .child(self.detail(entity, layout.detail_width));
         }
 
         let games = self.config.games.clone();
         let selected = self.selected_game.clone();
-        let row_count = games.len().div_ceil(4);
+        let row_count = games.len().div_ceil(layout.columns);
         let list_entity = entity.clone();
         let list = uniform_list("games", row_count, move |range, _window, _cx| {
             range
                 .map(|row| {
-                    let start = row * 4;
-                    let mut row_element = div().flex().gap_4().pb_4().h(px(230.));
-                    for game in games.iter().skip(start).take(4) {
+                    let start = row * layout.columns;
+                    let mut row_element = div()
+                        .w_full()
+                        .flex()
+                        .gap_4()
+                        .pb_4()
+                        .h(px(layout.row_height));
+                    for game in games.iter().skip(start).take(layout.columns) {
                         let id = game.id.clone();
                         let is_selected = selected.as_deref() == Some(game.id.as_str());
                         let view = list_entity.clone();
-                        row_element =
-                            row_element.child(game_card(game, is_selected, move |_, _, cx| {
+                        row_element = row_element.child(game_card(
+                            game,
+                            is_selected,
+                            layout.card_width,
+                            layout.cover_height,
+                            move |_, _, cx| {
                                 view.update(cx, |view, cx| view.select_game(id.clone(), cx));
-                            }));
+                            },
+                        ));
                     }
                     row_element.into_any_element()
                 })
@@ -759,13 +786,18 @@ impl LauncherView {
             .min_h_0()
             .p_5()
             .child(list)
-            .child(self.detail(entity))
+            .child(self.detail(entity, layout.detail_width))
     }
 
-    fn detail(&self, entity: Entity<Self>) -> impl gpui::IntoElement {
+    fn detail(&self, entity: Entity<Self>, width: f32) -> impl gpui::IntoElement {
         let Some(game) = self.selected() else {
             return div()
-                .w(px(330.))
+                .w(px(width))
+                .flex_none()
+                .h_full()
+                .min_h_0()
+                .id("detail-panel")
+                .overflow_y_scroll()
                 .border_l_1()
                 .border_color(rgba(0xffffff12))
                 .bg(rgb(PANEL))
@@ -778,7 +810,12 @@ impl LauncherView {
         let settings = entity.clone();
         let runtime = if game.steam_runtime { "On" } else { "Off" };
         div()
-            .w(px(330.))
+            .w(px(width))
+            .flex_none()
+            .h_full()
+            .min_h_0()
+            .id("detail-panel")
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap_4()
@@ -791,6 +828,7 @@ impl LauncherView {
                 div()
                     .text_size(px(12.))
                     .text_color(rgb(MUTED))
+                    .truncate()
                     .child(game.executable.display().to_string()),
             )
             .child(
@@ -851,6 +889,7 @@ impl LauncherView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(action_button("Desktop shortcut", false, move |_, _, cx| {
                         shortcut.update(cx, |view, cx| {
@@ -1225,9 +1264,42 @@ fn action_button(
         .child(label)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ResponsiveGridLayout {
+    columns: usize,
+    card_width: f32,
+    cover_height: f32,
+    row_height: f32,
+    detail_width: f32,
+}
+
+fn responsive_grid_layout(viewport_width: f32) -> ResponsiveGridLayout {
+    let detail_width = if viewport_width >= 1_100. {
+        330.
+    } else if viewport_width >= 760. {
+        270.
+    } else {
+        (viewport_width * 0.38).clamp(90., 205.)
+    };
+    let available_width = (viewport_width - detail_width - 40.).max(1.);
+    let columns = (((available_width + 16.) / 220.).floor() as usize).clamp(1, 4);
+    let gap_width = 16. * (columns.saturating_sub(1) as f32);
+    let card_width = ((available_width - gap_width) / columns as f32).max(1.);
+    let cover_height = (card_width * 0.58).clamp(72., 220.);
+    ResponsiveGridLayout {
+        columns,
+        card_width,
+        cover_height,
+        row_height: cover_height + 76.,
+        detail_width,
+    }
+}
+
 fn game_card(
     game: &Game,
     selected: bool,
+    width: f32,
+    cover_height: f32,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl gpui::IntoElement {
     let accent = if selected {
@@ -1236,7 +1308,7 @@ fn game_card(
         rgba(0xffffff12)
     };
     let mut cover = div()
-        .h(px(142.))
+        .h(px(cover_height))
         .w_full()
         .flex()
         .items_end()
@@ -1244,7 +1316,11 @@ fn game_card(
         .rounded_t_lg()
         .bg(rgba(0x28282fff));
     if let Some(banner) = game.banner.as_ref().filter(|path| path.is_file()) {
-        cover = cover.child(img(banner.clone()).size_full());
+        cover = cover.child(
+            img(banner.clone())
+                .size_full()
+                .object_fit(ObjectFit::Contain),
+        );
     } else {
         let initials = game
             .name
@@ -1261,7 +1337,9 @@ fn game_card(
     }
     div()
         .id(game.id.clone())
-        .w(px(245.))
+        .w(px(width))
+        .h(px(cover_height + 76.))
+        .flex_none()
         .rounded_lg()
         .overflow_hidden()
         .border_1()
@@ -1342,4 +1420,31 @@ fn toggle_row(
             enabled,
             on_click,
         ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn responsive_layout_scales_columns_with_window_width() {
+        let narrow = responsive_grid_layout(640.);
+        let medium = responsive_grid_layout(1_100.);
+        let wide = responsive_grid_layout(1_800.);
+
+        assert_eq!(narrow.columns, 1);
+        assert_eq!(medium.columns, 3);
+        assert_eq!(wide.columns, 4);
+        assert!(narrow.card_width > 0.);
+        assert!(medium.card_width > 0.);
+        assert!(wide.card_width > 0.);
+    }
+
+    #[test]
+    fn responsive_layout_always_keeps_detail_panel_inside_window() {
+        for width in [320., 480., 640., 900., 1_200., 2_000.] {
+            let layout = responsive_grid_layout(width);
+            assert!(layout.detail_width + layout.card_width + 40. <= width + 1.);
+        }
+    }
 }
