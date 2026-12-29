@@ -1,55 +1,42 @@
+[Русский README](README_ru.md)
 
-[English](https://github.com/ZzEdovec/onlinefix-linux/blob/main/README.md) | [Русский](https://github.com/ZzEdovec/onlinefix-linux/blob/main/README_ru.md)
+# OnlineFix Linux
 
-![OFME Window](https://zzedovec.github.io/images/ofmeBanner.png)
+OnlineFix Linux is a Linux launcher for Windows games that use custom multiplayer fixes. The Rust and GPUI rewrite targets Wayland and X11 and keeps the launch behavior that the original launcher used.
 
-# OnlineFix Linux Launcher
-**A simple and convenient launcher for running games with custom multiplayer fixes on Linux**
-## ✨ Features
-- Launch games without manually configuring `WINEDLLOVERRIDES` and other parameters
-- Automatically fetch game covers from Steam
-- Steam overlay support
-- Automatic installation of OnlineFix and FreeTP games
-- Specific patches for certain types of fixes
-- Automatic extraction of icons from games
-- Create desktop and application menu shortcuts for games
-- Download games directly from the launcher (requires `aria2` and an OnlineFix source from Hydra Launcher)
-## ❕ Compatibility
-- SteamFix
-    - OnlineFix - full 64-bit support, 32-bit may have issues
-    - FreeTP - only fixes older than 2026
-- Custom OnlineFix servers (Photon Launcher)
-    - Full support
-- SteamFix + EOSFix (combined)
-    - OnlineFix - full support
-    - FreeTP - completely broken
-- EOSFix
-    - OnlineFix - with EOSAuthHooker, legacy mode untested
-    - FreeTP - completely broken
-## 📦 Dependencies
-Before using the launcher, make sure the following packages are installed:
-- `ffmpeg`
-- `steam`
-- `icoextract` (optional) – for better extraction of icons from .exe files
-- `aria2` (optional) – for downloading games
+## Current v1 work
 
-‼️ These must be installed as regular packages. Flatpak and Snap versions **are not supported and will not be!** If you use them, the launcher will not work correctly – and this is not the developer's fault.
-## ⬇️ Installation
-If you are using Arch Linux or an Arch-based distribution, install the package [onlinefix-linux-launcher-bin](https://aur.archlinux.org/packages/onlinefix-linux-launcher-bin) from the AUR (for example, `yay -S onlinefix-linux-launcher-bin`).
-If you are using a different distribution, use the installer from the [Releases](https://github.com/ZzEdovec/onlinefix-linux/releases) section.
-## 🏗 Building from Source
-To build the launcher, you will need [DevelNext](https://develnext.org):
-1. Open DevelNext
-2. Clone the repository to any folder on your disk:
-```bash
-git clone https://github.com/ZzEdovec/onlinefix-linux
+- Automatic discovery of OnlineFix games in configured folders and Steam libraries
+- Manual executable selection
+- OnlineFix, FreeTP, Photon Launcher, and EOSFix detection
+- Proton selection and Steam Runtime support
+- Steam overlay, WineD3D, native Wayland, and per-game environment variables
+- Debug launch logs and game stop actions
+- Desktop and application menu shortcuts
+- Steam artwork lookup with optional SteamGridDB artwork
+- Dark UI with a red accent and a game library view
+
+Game and launcher settings use a new versioned TOML file under the platform configuration directory. The old INI files are not imported.
+
+Game downloads and installer integration are planned for a later milestone.
+
+## Build
+
+This project uses Rust 1.100.0 and a pinned GPUI fork revision.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --locked
+cargo build --release --workspace --locked
 ```
-3. Open the `.dnproject` file in DevelNext
-4. A message about missing dependencies will appear, install them in the `Project > Packages` tab:
-	- [jphp-animatefx-ext](https://github.com/jphp-group/jphp-animatefx-ext/releases)
-	- [jphp-controlsfx-ext](https://github.com/jphp-group/jphp-controlsfx-ext/releases)
-	- [jphp-vdf-ext](https://github.com/GIGNIGHT/jphp-vdf-ext) (manual compilation to `dnbundle` via [jppm](https://github.com/jphp-group/jphp/releases) is required)
-	- [jphp-websocket-client](https://github.com/jphp-group/jphp-websocket-client/releases)
-5. Click the build button at the top of the window
 
-After building, you will get the launcher executable file.
+The release binary is `target/release/onlinefix-linux`. A game executable or folder can be added from a script with `onlinefix-linux --add-path=/path/to/game`. Desktop shortcuts use the `--game-id` option.
+
+## Packaging
+
+Packaging files are under `packaging/`. Tagged builds also produce a standalone release archive through GitHub Actions.
+
+- AUR uses `packaging/aur/PKGBUILD`.
+- Flatpak uses `packaging/flatpak/com.appolon.OnlineFixLinux.yml`.
+- AppImage uses `scripts/build-appimage.sh` and requires `appimagetool`.
