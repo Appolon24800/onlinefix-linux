@@ -12,12 +12,13 @@ use crate::model::{AppConfig, Game, safe_file_name};
 use crate::runner::{self, build_launch_spec, start, unix_now};
 use crate::storage::Storage;
 
-const BG: u32 = 0x111113;
-const PANEL: u32 = 0x1a1a1f;
-const PANEL_LIGHT: u32 = 0x232329;
-const TEXT: u32 = 0xf3f3f5;
-const MUTED: u32 = 0xa2a2ad;
-const RED: u32 = 0xe5484d;
+const BG: u32 = 0x0d0d10;
+const SURFACE: u32 = 0x121216;
+const PANEL: u32 = 0x17171c;
+const PANEL_LIGHT: u32 = 0x202026;
+const TEXT: u32 = 0xf4f3f5;
+const MUTED: u32 = 0x98969f;
+const RED: u32 = 0xed3b48;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Screen {
@@ -624,7 +625,7 @@ impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let viewport_width = f32::from(window.viewport_size().width);
         let entity = cx.entity();
-        let screen = match self.screen {
+        let page = match self.screen {
             Screen::Library => self
                 .library(entity.clone(), viewport_width)
                 .into_any_element(),
@@ -632,279 +633,404 @@ impl Render for LauncherView {
             Screen::Logs => self.logs(entity.clone()).into_any_element(),
             Screen::GameSettings => self.game_settings(entity.clone()).into_any_element(),
         };
-        div()
+        let mut shell = div()
             .size_full()
             .flex()
-            .flex_col()
             .bg(rgb(BG))
             .text_color(rgb(TEXT))
-            .font_family("Inter")
-            .child(self.top_bar(entity.clone(), viewport_width))
-            .child(screen)
-            .child(
-                div()
-                    .min_h(px(28.))
-                    .flex()
-                    .items_center()
-                    .px_5()
-                    .text_size(px(11.))
-                    .text_color(rgb(MUTED))
-                    .child(self.status.clone()),
-            )
+            .font_family("Inter");
+        if show_sidebar(viewport_width) {
+            shell = shell.child(self.sidebar(entity.clone()));
+        }
+        shell.child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(self.page_header(entity.clone(), viewport_width))
+                .child(page)
+                .child(
+                    div()
+                        .h(px(28.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .px_8()
+                        .text_size(px(11.))
+                        .text_color(rgb(MUTED))
+                        .child(self.status.clone()),
+                ),
+        )
     }
 }
 
 impl LauncherView {
-    fn top_bar(&self, entity: Entity<Self>, viewport_width: f32) -> impl gpui::IntoElement {
+    fn sidebar(&self, entity: Entity<Self>) -> impl gpui::IntoElement {
+        let library = entity.clone();
+        let logs = entity.clone();
+        let settings = entity.clone();
         let scan = entity.clone();
         let folder = entity.clone();
+        let prefix = entity.clone();
         let executable = entity.clone();
-        let settings = entity.clone();
-        let logs = entity.clone();
-        let wide = viewport_width >= 1_100.;
-        let mut bar = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .px_5()
-            .py_2()
-            .min_h(px(68.))
-            .overflow_hidden()
-            .border_b_1()
-            .border_color(rgba(0xffffff12))
-            .bg(rgba(0x171719cc));
-        bar = bar.child(
-            div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .w(px(if wide { 250. } else { 180. }))
-                .child(
-                    div()
-                        .text_size(px(if wide { 20. } else { 17. }))
-                        .child("OnlineFix Linux"),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(rgb(MUTED))
-                        .child("Game launcher"),
-                ),
-        );
-        if wide {
-            bar = bar.child(div().flex_1());
-        }
-        bar.child(action_button("Scan", false, move |_, _, cx| {
-            scan.update(cx, |view, cx| view.scan_configured(cx));
-        }))
-        .child(action_button("Add folder", false, move |_, _, cx| {
-            folder.update(cx, |view, cx| view.choose_folder(cx));
-        }))
-        .child(action_button("Import prefix", false, {
-            let prefix = entity.clone();
-            move |_, _, cx| prefix.update(cx, |view, cx| view.choose_prefix_folder(cx))
-        }))
-        .child(action_button("Add executable", false, move |_, _, cx| {
-            executable.update(cx, |view, cx| view.choose_executable(cx));
-        }))
-        .child(action_button("Logs", false, move |_, _, cx| {
-            logs.update(cx, |view, cx| {
-                view.screen = Screen::Logs;
-                cx.notify();
-            });
-        }))
-        .child(action_button("Settings", true, move |_, _, cx| {
-            settings.update(cx, |view, cx| {
-                view.screen = Screen::Settings;
-                cx.notify();
-            });
-        }))
-    }
+        let is_library = self.screen == Screen::Library;
+        let is_logs = self.screen == Screen::Logs;
+        let is_settings = self.screen == Screen::Settings;
 
-    fn library(&self, entity: Entity<Self>, viewport_width: f32) -> impl gpui::IntoElement {
-        let layout = responsive_grid_layout(viewport_width);
-        if self.config.games.is_empty() {
-            let empty = div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .size_full()
-                .gap_2()
-                .child(div().text_size(px(25.)).child("Your library is empty"))
-                .child(
-                    div()
-                        .text_color(rgb(MUTED))
-                        .child("Add a game folder or choose an executable to get started"),
-                );
-            return div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .child(empty)
-                .child(self.detail(entity, layout.detail_width));
-        }
-
-        let games = self.config.games.clone();
-        let selected = self.selected_game.clone();
-        let row_count = games.len().div_ceil(layout.columns);
-        let list_entity = entity.clone();
-        let list = uniform_list("games", row_count, move |range, _window, _cx| {
-            range
-                .map(|row| {
-                    let start = row * layout.columns;
-                    let mut row_element = div()
-                        .w_full()
-                        .flex()
-                        .gap_4()
-                        .pb_4()
-                        .h(px(layout.row_height));
-                    for game in games.iter().skip(start).take(layout.columns) {
-                        let id = game.id.clone();
-                        let is_selected = selected.as_deref() == Some(game.id.as_str());
-                        let view = list_entity.clone();
-                        row_element = row_element.child(game_card(
-                            game,
-                            is_selected,
-                            layout.card_width,
-                            layout.cover_height,
-                            move |_, _, cx| {
-                                view.update(cx, |view, cx| view.select_game(id.clone(), cx));
-                            },
-                        ));
-                    }
-                    row_element.into_any_element()
-                })
-                .collect::<Vec<_>>()
-        })
-        .flex_1()
-        .min_h_0();
         div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .p_5()
-            .child(list)
-            .child(self.detail(entity, layout.detail_width))
-    }
-
-    fn detail(&self, entity: Entity<Self>, width: f32) -> impl gpui::IntoElement {
-        let Some(game) = self.selected() else {
-            return div()
-                .w(px(width))
-                .flex_none()
-                .h_full()
-                .min_h_0()
-                .id("detail-panel")
-                .overflow_y_scroll()
-                .border_l_1()
-                .border_color(rgba(0xffffff12))
-                .bg(rgb(PANEL))
-                .into_any_element();
-        };
-        let game_id = game.id.clone();
-        let play = entity.clone();
-        let shortcut = entity.clone();
-        let menu_shortcut = entity.clone();
-        let settings = entity.clone();
-        let runtime = if game.steam_runtime { "On" } else { "Off" };
-        div()
-            .w(px(width))
-            .flex_none()
+            .w(px(208.))
             .h_full()
-            .min_h_0()
-            .id("detail-panel")
-            .overflow_y_scroll()
+            .flex_none()
             .flex()
             .flex_col()
-            .gap_4()
-            .p_5()
-            .border_l_1()
-            .border_color(rgba(0xffffff12))
-            .bg(rgba(0x1a1a1fcc))
-            .child(div().text_size(px(24.)).child(game.name.clone()))
+            .px_4()
+            .py_6()
+            .bg(rgb(SURFACE))
+            .border_r_1()
+            .border_color(rgba(0xffffff0d))
             .child(
                 div()
-                    .text_size(px(12.))
-                    .text_color(rgb(MUTED))
-                    .truncate()
-                    .child(game.executable.display().to_string()),
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_2()
+                    .child(
+                        div()
+                            .w(px(30.))
+                            .h(px(30.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_md()
+                            .bg(rgba(RED << 8 | 0xff))
+                            .text_size(px(13.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child("OF"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0()
+                            .child(div().text_size(px(14.)).child("OnlineFix"))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(MUTED))
+                                    .child("Linux"),
+                            ),
+                    ),
             )
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .p_3()
-                    .rounded_lg()
-                    .bg(rgba(0xffffff08))
-                    .child(detail_row(
-                        "Proton",
-                        game.proton_name(&self.config.launcher),
-                    ))
-                    .child(detail_row("Steam Runtime", runtime))
-                    .child(detail_row(
-                        "Overlay",
-                        if game.steam_overlay { "On" } else { "Off" },
-                    ))
-                    .child(detail_row("Launches", game.launch_count.to_string()))
-                    .child(detail_row(
-                        "Played",
-                        format_duration(game.time_spent_seconds),
-                    )),
-            )
-            .child(action_button("Play", true, move |_, _, cx| {
-                play.update(cx, |view, cx| {
-                    view.selected_game = Some(game_id.clone());
-                    view.run_selected(false, cx);
-                });
-            }))
-            .child(action_button("Debug launch", false, {
-                let debug = entity.clone();
-                move |_, _, cx| {
-                    debug.update(cx, |view, cx| view.run_selected(true, cx));
-                }
-            }))
-            .child(action_button("Stop", false, {
-                let stop = entity.clone();
-                move |_, _, cx| {
-                    stop.update(cx, |view, cx| view.stop_selected(cx));
-                }
-            }))
-            .child(action_button("Fetch cover", false, {
-                let cover = entity.clone();
-                move |_, _, cx| cover.update(cx, |view, cx| view.fetch_cover(cx))
-            }))
-            .child(action_button("Remove from library", false, {
-                let remove = entity.clone();
-                move |_, _, cx| remove.update(cx, |view, cx| view.remove_selected(cx))
-            }))
-            .child(action_button("Game settings", false, move |_, _, cx| {
-                settings.update(cx, |view, cx| {
-                    view.screen = Screen::GameSettings;
-                    cx.notify();
-                });
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(action_button("Desktop shortcut", false, move |_, _, cx| {
-                        shortcut.update(cx, |view, cx| {
-                            view.add_shortcut(false);
+                    .mt_10()
+                    .child(nav_button("Library", is_library, move |_, _, cx| {
+                        library.update(cx, |view, cx| {
+                            view.screen = Screen::Library;
                             cx.notify();
                         });
                     }))
-                    .child(action_button("App menu", false, move |_, _, cx| {
-                        menu_shortcut.update(cx, |view, cx| {
-                            view.add_shortcut(true);
+                    .child(nav_button("Logs", is_logs, move |_, _, cx| {
+                        logs.update(cx, |view, cx| {
+                            view.screen = Screen::Logs;
+                            cx.notify();
+                        });
+                    }))
+                    .child(nav_button("Settings", is_settings, move |_, _, cx| {
+                        settings.update(cx, |view, cx| {
+                            view.screen = Screen::Settings;
                             cx.notify();
                         });
                     })),
             )
-            .into_any_element()
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .border_t_1()
+                    .border_color(rgba(0xffffff0d))
+                    .pt_4()
+                    .child(sidebar_action("Scan folders", move |_, _, cx| {
+                        scan.update(cx, |view, cx| view.scan_configured(cx));
+                    }))
+                    .child(sidebar_action("Add folder", move |_, _, cx| {
+                        folder.update(cx, |view, cx| view.choose_folder(cx));
+                    }))
+                    .child(sidebar_action("Import prefix", move |_, _, cx| {
+                        prefix.update(cx, |view, cx| view.choose_prefix_folder(cx));
+                    }))
+                    .child(sidebar_action("Add executable", move |_, _, cx| {
+                        executable.update(cx, |view, cx| view.choose_executable(cx));
+                    })),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .pt_5()
+                    .text_size(px(10.))
+                    .text_color(rgb(MUTED))
+                    .child(format!(
+                        "{} game{}",
+                        self.config.games.len(),
+                        if self.config.games.len() == 1 {
+                            ""
+                        } else {
+                            "s"
+                        }
+                    )),
+            )
+    }
+
+    fn page_header(&self, entity: Entity<Self>, viewport_width: f32) -> impl gpui::IntoElement {
+        let add_folder = entity.clone();
+        let add_executable = entity.clone();
+        let title = match self.screen {
+            Screen::Library => "Library",
+            Screen::Settings => "Settings",
+            Screen::Logs => "Logs",
+            Screen::GameSettings => "Game settings",
+        };
+        let compact = viewport_width < 760.;
+        let mut header = div()
+            .h(px(72.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .px(px(if compact { 20. } else { 32. }))
+            .border_b_1()
+            .border_color(rgba(0xffffff0d));
+        header =
+            header.child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap_3()
+                    .child(div().text_size(px(21.)).child(title))
+                    .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(
+                        match self.screen {
+                            Screen::Library => "Your installed games",
+                            Screen::Settings => "Launcher defaults",
+                            Screen::Logs => "Recent launch output",
+                            Screen::GameSettings => "Per-game configuration",
+                        },
+                    )),
+            );
+        if self.screen == Screen::Library {
+            header = header.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(action_button("Add folder", false, move |_, _, cx| {
+                        add_folder.update(cx, |view, cx| view.choose_folder(cx));
+                    }))
+                    .child(action_button("Add game", true, move |_, _, cx| {
+                        add_executable.update(cx, |view, cx| view.choose_executable(cx));
+                    })),
+            );
+        }
+        header
+    }
+
+    fn library(&self, entity: Entity<Self>, viewport_width: f32) -> impl gpui::IntoElement {
+        if self.config.games.is_empty() {
+            let scan = entity.clone();
+            let add = entity.clone();
+            return div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_4()
+                .px_6()
+                .child(
+                    div()
+                        .w(px(44.))
+                        .h(px(44.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .bg(rgba(RED << 8 | 0x24))
+                        .text_size(px(15.))
+                        .text_color(rgba(0xff8b92ff))
+                        .child("+"),
+                )
+                .child(div().text_size(px(21.)).child("No games yet"))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(MUTED))
+                        .child("Scan a folder or add an executable to build your library"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(action_button("Scan folders", true, move |_, _, cx| {
+                            scan.update(cx, |view, cx| view.scan_configured(cx));
+                        }))
+                        .child(action_button("Add executable", false, move |_, _, cx| {
+                            add.update(cx, |view, cx| view.choose_executable(cx));
+                        })),
+                )
+                .into_any_element();
+        }
+
+        let selected = self.selected().cloned();
+        let games = self.config.games.clone();
+        let selected_id = self.selected_game.clone();
+        let list_entity = entity.clone();
+        let row_height = library_row_height(viewport_width);
+        let list = uniform_list("library-games", games.len(), move |range, _window, _cx| {
+            range
+                .map(|index| {
+                    let game = &games[index];
+                    let id = game.id.clone();
+                    let is_selected = selected_id.as_deref() == Some(game.id.as_str());
+                    let view = list_entity.clone();
+                    game_row(game, is_selected, row_height, move |_, _, cx| {
+                        view.update(cx, |view, cx| view.select_game(id.clone(), cx));
+                    })
+                    .into_any_element()
+                })
+                .collect::<Vec<_>>()
+        })
+        .flex_1()
+        .min_h_0();
+
+        let scan = entity.clone();
+        let debug = entity.clone();
+        let stop = entity.clone();
+        let settings = entity.clone();
+        let game_id = selected.as_ref().map(|game| game.id.clone());
+        let hero = selected.map(|game| {
+            let id = game.id.clone();
+            let game_name = game.name.clone();
+            let executable = game.executable.display().to_string();
+            let game_folder = game.root.clone();
+            let play = entity.clone();
+            let open_folder = entity.clone();
+            let open_settings = entity.clone();
+            let artwork = game.banner.clone();
+            div()
+                .h(px(196.))
+                .flex_none()
+                .flex()
+                .overflow_hidden()
+                .border_1()
+                .border_color(rgba(0xffffff12))
+                .bg(rgb(PANEL))
+                .child(game_artwork(artwork, 300., 196.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .justify_between()
+                        .flex_1()
+                        .min_w_0()
+                        .p_6()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(div().text_size(px(25.)).truncate().child(game_name.clone()))
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(MUTED))
+                                        .truncate()
+                                        .child(executable),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(action_button("Play", true, move |_, _, cx| {
+                                    play.update(cx, |view, cx| {
+                                        view.selected_game = Some(id.clone());
+                                        view.run_selected(false, cx);
+                                    });
+                                }))
+                                .child(action_button("Game settings", false, move |_, _, cx| {
+                                    open_settings.update(cx, |view, cx| {
+                                        view.screen = Screen::GameSettings;
+                                        cx.notify();
+                                    });
+                                }))
+                                .child(action_button("Open folder", false, move |_, _, cx| {
+                                    open_folder.update(cx, |_, cx| {
+                                        cx.open_url(&format!("file://{}", game_folder.display()));
+                                    });
+                                })),
+                        ),
+                )
+        });
+
+        let mut body = div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .flex_col()
+            .gap_5()
+            .px_8()
+            .py_6();
+        if let Some(hero) = hero {
+            body = body.child(hero);
+        }
+        body = body
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(MUTED))
+                            .child("All games"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(action_button("Scan", false, move |_, _, cx| {
+                                scan.update(cx, |view, cx| view.scan_configured(cx));
+                            }))
+                            .child(action_button("Debug launch", false, move |_, _, cx| {
+                                debug.update(cx, |view, cx| view.run_selected(true, cx));
+                            }))
+                            .child(action_button("Stop", false, move |_, _, cx| {
+                                stop.update(cx, |view, cx| view.stop_selected(cx));
+                            }))
+                            .child({
+                                let settings = settings;
+                                action_button("Game settings", false, move |_, _, cx| {
+                                    if game_id.is_some() {
+                                        settings.update(cx, |view, cx| {
+                                            view.screen = Screen::GameSettings;
+                                            cx.notify();
+                                        });
+                                    }
+                                })
+                            }),
+                    ),
+            )
+            .child(list);
+        body.into_any_element()
     }
 
     fn toggle_game_option(&mut self, field: &str, cx: &mut Context<Self>) {
@@ -966,10 +1092,14 @@ impl LauncherView {
         let wined3d = entity.clone();
         let wayland = entity.clone();
         let prefix = entity.clone();
+        let cover = entity.clone();
+        let remove = entity.clone();
+        let desktop_shortcut = entity.clone();
+        let menu_shortcut = entity.clone();
         let game_folder = game.root.clone();
         let prefix_path = game.prefix(&self.config.launcher);
         let env = if game.environment.is_empty() {
-            "No custom environment variables".to_owned()
+            "None".to_owned()
         } else {
             game.environment
                 .iter()
@@ -982,123 +1112,168 @@ impl LauncherView {
             .flex_1()
             .min_h_0()
             .flex_col()
-            .gap_4()
-            .p_7()
+            .gap_5()
+            .px_8()
+            .py_6()
             .overflow_hidden()
             .child(
                 div()
-                    .text_size(px(28.))
-                    .child(format!("{} settings", game.name)),
-            )
-            .child(setting_row(
-                "Executable",
-                game.executable.display().to_string(),
-            ))
-            .child(setting_row(
-                "Proton",
-                game.proton_name(&self.config.launcher).to_owned(),
-            ))
-            .child(setting_row(
-                "Proton prefix",
-                prefix_path.display().to_string(),
-            ))
-            .child(toggle_row(
-                "Steam overlay",
-                game.steam_overlay,
-                move |_, _, cx| {
-                    overlay.update(cx, |view, cx| view.toggle_game_option("overlay", cx));
-                },
-            ))
-            .child(toggle_row(
-                "Steam Runtime",
-                game.steam_runtime,
-                move |_, _, cx| {
-                    runtime.update(cx, |view, cx| view.toggle_game_option("runtime", cx));
-                },
-            ))
-            .child(toggle_row(
-                "WineD3D",
-                game.uses_wined3d(&self.config.launcher),
-                move |_, _, cx| {
-                    wined3d.update(cx, |view, cx| view.toggle_game_option("wined3d", cx));
-                },
-            ))
-            .child(toggle_row(
-                "Native Wayland",
-                game.uses_native_wayland(&self.config.launcher),
-                move |_, _, cx| {
-                    wayland.update(cx, |view, cx| view.toggle_game_option("wayland", cx));
-                },
-            ))
-            .child(setting_row(
-                "DLL overrides",
-                if game.overrides.is_empty() {
-                    "None".to_owned()
-                } else {
-                    game.overrides.clone()
-                },
-            ))
-            .child(setting_row("Environment variables", env))
-            .child(setting_row(
-                "Arguments before executable",
-                if game.args_before.is_empty() {
-                    "None".to_owned()
-                } else {
-                    game.args_before.clone()
-                },
-            ))
-            .child(setting_row(
-                "Arguments after executable",
-                if game.args_after.is_empty() {
-                    "None".to_owned()
-                } else {
-                    game.args_after.clone()
-                },
-            ))
-            .child(
-                div()
                     .flex()
-                    .gap_2()
-                    .child(action_button("Choose prefix", false, move |_, _, cx| {
-                        prefix.update(cx, |view, cx| view.choose_prefix(cx));
+                    .items_center()
+                    .gap_3()
+                    .child(action_button("Back", false, move |_, _, cx| {
+                        back.update(cx, |view, cx| {
+                            view.screen = Screen::Library;
+                            cx.notify();
+                        });
                     }))
-                    .child(action_button("Open game folder", false, move |_, _, cx| {
-                        cx.open_url(&format!("file://{}", game_folder.display()));
-                    }))
-                    .child(action_button("Open prefix", false, move |_, _, cx| {
-                        cx.open_url(&format!("file://{}", prefix_path.display()));
-                    })),
+                    .child(div().text_size(px(24.)).child(game.name.clone())),
             )
             .child(
-                div().flex().flex_wrap().gap_2().children(
-                    [
-                        ("winecfg", "Winecfg"),
-                        ("regedit", "Regedit"),
-                        ("taskmgr", "Task manager"),
-                        ("explorer", "Explorer"),
-                        ("cmd", "Command prompt"),
-                        ("control", "Control panel"),
-                    ]
-                    .into_iter()
-                    .map(|(utility, label)| {
-                        let view = entity.clone();
-                        action_button(label, false, move |_, _, cx| {
-                            view.update(cx, |view, cx| view.run_utility(utility, cx))
-                        })
-                    }),
-                ),
+                settings_section("Launch")
+                    .child(setting_row(
+                        "Executable",
+                        game.executable.display().to_string(),
+                    ))
+                    .child(setting_row(
+                        "Proton",
+                        game.proton_name(&self.config.launcher).to_owned(),
+                    ))
+                    .child(setting_row(
+                        "Proton prefix",
+                        prefix_path.display().to_string(),
+                    ))
+                    .child(toggle_row(
+                        "Steam overlay",
+                        game.steam_overlay,
+                        move |_, _, cx| {
+                            overlay.update(cx, |view, cx| view.toggle_game_option("overlay", cx));
+                        },
+                    ))
+                    .child(toggle_row(
+                        "Steam Runtime",
+                        game.steam_runtime,
+                        move |_, _, cx| {
+                            runtime.update(cx, |view, cx| view.toggle_game_option("runtime", cx));
+                        },
+                    ))
+                    .child(toggle_row(
+                        "WineD3D",
+                        game.uses_wined3d(&self.config.launcher),
+                        move |_, _, cx| {
+                            wined3d.update(cx, |view, cx| view.toggle_game_option("wined3d", cx));
+                        },
+                    ))
+                    .child(toggle_row(
+                        "Native Wayland",
+                        game.uses_native_wayland(&self.config.launcher),
+                        move |_, _, cx| {
+                            wayland.update(cx, |view, cx| view.toggle_game_option("wayland", cx));
+                        },
+                    )),
             )
-            .child(action_button("Back to library", false, move |_, _, cx| {
-                back.update(cx, |view, cx| {
-                    view.screen = Screen::Library;
-                    cx.notify();
-                });
-            }))
+            .child(
+                settings_section("Overrides")
+                    .child(setting_row(
+                        "DLL overrides",
+                        if game.overrides.is_empty() {
+                            "None".to_owned()
+                        } else {
+                            game.overrides.clone()
+                        },
+                    ))
+                    .child(setting_row("Environment variables", env))
+                    .child(setting_row(
+                        "Arguments before executable",
+                        if game.args_before.is_empty() {
+                            "None".to_owned()
+                        } else {
+                            game.args_before.clone()
+                        },
+                    ))
+                    .child(setting_row(
+                        "Arguments after executable",
+                        if game.args_after.is_empty() {
+                            "None".to_owned()
+                        } else {
+                            game.args_after.clone()
+                        },
+                    )),
+            )
+            .child(
+                settings_section("Folders and utilities")
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(action_button("Choose prefix", false, move |_, _, cx| {
+                                prefix.update(cx, |view, cx| view.choose_prefix(cx));
+                            }))
+                            .child(action_button("Open game folder", false, move |_, _, cx| {
+                                cx.open_url(&format!("file://{}", game_folder.display()));
+                            }))
+                            .child(action_button("Open prefix", false, move |_, _, cx| {
+                                cx.open_url(&format!("file://{}", prefix_path.display()));
+                            })),
+                    )
+                    .child(
+                        div().flex().flex_wrap().gap_2().children(
+                            [
+                                ("winecfg", "Winecfg"),
+                                ("regedit", "Regedit"),
+                                ("taskmgr", "Task manager"),
+                                ("explorer", "Explorer"),
+                                ("cmd", "Command prompt"),
+                                ("control", "Control panel"),
+                            ]
+                            .into_iter()
+                            .map(|(utility, label)| {
+                                let view = entity.clone();
+                                action_button(label, false, move |_, _, cx| {
+                                    view.update(cx, |view, cx| view.run_utility(utility, cx))
+                                })
+                            }),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .pt_3()
+                            .child(action_button("Fetch cover", false, move |_, _, cx| {
+                                cover.update(cx, |view, cx| view.fetch_cover(cx));
+                            }))
+                            .child(action_button("Desktop shortcut", false, move |_, _, cx| {
+                                desktop_shortcut.update(cx, |view, cx| {
+                                    view.add_shortcut(false);
+                                    cx.notify();
+                                });
+                            }))
+                            .child(action_button(
+                                "App menu shortcut",
+                                false,
+                                move |_, _, cx| {
+                                    menu_shortcut.update(cx, |view, cx| {
+                                        view.add_shortcut(true);
+                                        cx.notify();
+                                    });
+                                },
+                            ))
+                            .child(action_button(
+                                "Remove from library",
+                                false,
+                                move |_, _, cx| {
+                                    remove.update(cx, |view, cx| view.remove_selected(cx));
+                                },
+                            )),
+                    ),
+            )
             .into_any_element()
     }
 
     fn settings(&self, entity: Entity<Self>) -> impl gpui::IntoElement {
-        let back = entity.clone();
         let steam = entity.clone();
         let wined3d = entity.clone();
         let scan_paths = self
@@ -1113,88 +1288,83 @@ impl LauncherView {
             .flex_1()
             .min_h_0()
             .flex_col()
-            .gap_4()
-            .p_7()
+            .gap_5()
+            .px_8()
+            .py_6()
             .overflow_hidden()
-            .child(div().text_size(px(28.)).child("Settings"))
             .child(
-                div()
-                    .text_color(rgb(MUTED))
-                    .child("These controls use the same launch defaults as the legacy launcher."),
+                settings_section("Proton")
+                    .child(setting_row(
+                        "Default Proton",
+                        self.config.launcher.default_proton.clone(),
+                    ))
+                    .child(
+                        div().flex().flex_wrap().gap_2().children(
+                            runner::installed_protons(&self.config.launcher.protons_path)
+                                .into_iter()
+                                .map(|proton| {
+                                    let selected = proton == self.config.launcher.default_proton;
+                                    let view = entity.clone();
+                                    let name = proton.clone();
+                                    action_button(proton, selected, move |_, _, cx| {
+                                        view.update(cx, |view, cx| {
+                                            view.set_default_proton(name.clone(), cx)
+                                        });
+                                    })
+                                }),
+                        ),
+                    )
+                    .child(setting_row(
+                        "Proton directory",
+                        self.config.launcher.protons_path.display().to_string(),
+                    ))
+                    .child(action_button("Install latest GE-Proton", false, {
+                        let proton = entity.clone();
+                        move |_, _, cx| proton.update(cx, |view, cx| view.install_latest_proton(cx))
+                    })),
             )
-            .child(setting_row(
-                "Default Proton",
-                self.config.launcher.default_proton.clone(),
-            ))
-            .child({
-                let mut runners = div().flex().flex_wrap().gap_2();
-                for proton in runner::installed_protons(&self.config.launcher.protons_path) {
-                    let selected = proton == self.config.launcher.default_proton;
-                    let name = proton.clone();
-                    let view = entity.clone();
-                    runners =
-                        runners.child(action_button(name.clone(), selected, move |_, _, cx| {
-                            view.update(cx, |view, cx| view.set_default_proton(name.clone(), cx));
-                        }));
-                }
-                runners
-            })
-            .child(setting_row(
-                "Proton directory",
-                self.config.launcher.protons_path.display().to_string(),
-            ))
-            .child(action_button("Install latest GE-Proton", false, {
-                let proton = entity.clone();
-                move |_, _, cx| proton.update(cx, |view, cx| view.install_latest_proton(cx))
-            }))
-            .child(setting_row(
-                "Prefix directory",
-                self.config.launcher.prefixes_path.display().to_string(),
-            ))
-            .child(setting_row(
-                "Scan folders",
-                if scan_paths.is_empty() {
-                    "No folders configured".to_owned()
-                } else {
-                    scan_paths.join("\n")
-                },
-            ))
-            .child(toggle_row(
-                "Start Steam before launching",
-                self.config.launcher.request_steam,
-                move |_, _, cx| {
-                    steam.update(cx, |view, cx| view.toggle_steam_request(cx));
-                },
-            ))
-            .child(toggle_row(
-                "Use WineD3D by default",
-                self.config.launcher.use_wined3d,
-                move |_, _, cx| {
-                    wined3d.update(cx, |view, cx| view.toggle_wined3d(cx));
-                },
-            ))
-            .child(action_button("Back to library", false, move |_, _, cx| {
-                back.update(cx, |view, cx| {
-                    view.screen = Screen::Library;
-                    cx.notify();
-                });
-            }))
+            .child(
+                settings_section("Launch defaults")
+                    .child(setting_row(
+                        "Prefix directory",
+                        self.config.launcher.prefixes_path.display().to_string(),
+                    ))
+                    .child(setting_row(
+                        "Scan folders",
+                        if scan_paths.is_empty() {
+                            "No folders configured".to_owned()
+                        } else {
+                            scan_paths.join("\n")
+                        },
+                    ))
+                    .child(toggle_row(
+                        "Start Steam before launching",
+                        self.config.launcher.request_steam,
+                        move |_, _, cx| steam.update(cx, |view, cx| view.toggle_steam_request(cx)),
+                    ))
+                    .child(toggle_row(
+                        "Use WineD3D by default",
+                        self.config.launcher.use_wined3d,
+                        move |_, _, cx| wined3d.update(cx, |view, cx| view.toggle_wined3d(cx)),
+                    )),
+            )
+            .into_any_element()
     }
 
-    fn logs(&self, entity: Entity<Self>) -> impl gpui::IntoElement {
-        let back = entity.clone();
+    fn logs(&self, _entity: Entity<Self>) -> impl gpui::IntoElement {
         let directory = crate::logging::log_directory(&self.storage.config_path);
         let mut body = div()
             .flex()
             .flex_1()
             .min_h_0()
             .flex_col()
-            .gap_3()
-            .p_7()
+            .gap_4()
+            .px_8()
+            .py_6()
             .overflow_hidden()
-            .child(div().text_size(px(28.)).child("Logs"))
             .child(
                 div()
+                    .text_size(px(12.))
                     .text_color(rgb(MUTED))
                     .child(directory.display().to_string()),
             );
@@ -1206,23 +1376,31 @@ impl LauncherView {
                 .collect::<Vec<_>>();
             paths.sort();
             paths.reverse();
+            if paths.is_empty() {
+                body = body.child(
+                    div()
+                        .py_8()
+                        .text_size(px(13.))
+                        .text_color(rgb(MUTED))
+                        .child("No launch logs yet"),
+                );
+            }
             for path in paths.into_iter().take(30) {
                 body = body.child(
-                    div().p_3().rounded_md().bg(rgba(0xffffff08)).child(
-                        path.file_name()
-                            .and_then(|name| name.to_str())
-                            .unwrap_or_default()
-                            .to_owned(),
-                    ),
+                    div()
+                        .py_3()
+                        .border_b_1()
+                        .border_color(rgba(0xffffff0d))
+                        .child(
+                            path.file_name()
+                                .and_then(|name| name.to_str())
+                                .unwrap_or_default()
+                                .to_owned(),
+                        ),
                 );
             }
         }
-        body.child(action_button("Back to library", false, move |_, _, cx| {
-            back.update(cx, |view, cx| {
-                view.screen = Screen::Library;
-                cx.notify();
-            });
-        }))
+        body
     }
 }
 
@@ -1232,6 +1410,14 @@ fn steam_is_running() -> bool {
         .status()
         .map(|status| status.success())
         .unwrap_or(false)
+}
+
+fn show_sidebar(viewport_width: f32) -> bool {
+    viewport_width >= 760.
+}
+
+fn library_row_height(viewport_width: f32) -> f32 {
+    if viewport_width < 1_000. { 78. } else { 84. }
 }
 
 fn action_button(
@@ -1246,160 +1432,186 @@ fn action_button(
         .py_2()
         .rounded_md()
         .cursor(gpui::CursorStyle::PointingHand)
+        .border_1()
+        .border_color(if accent {
+            rgba(RED << 8 | 0xff)
+        } else {
+            rgba(0xffffff18)
+        })
         .bg(if accent {
             rgba(RED << 8 | 0xff)
         } else {
-            rgba(0xffffff12)
+            rgba(0xffffff08)
         })
         .text_color(rgb(TEXT))
         .text_size(px(12.))
         .hover(|this| {
             this.bg(if accent {
-                rgba(0xf05a60ff)
+                rgba(0xf35560ff)
             } else {
-                rgba(0xffffff20)
+                rgba(0xffffff14)
             })
         })
         .on_click(on_click)
         .child(label)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct ResponsiveGridLayout {
-    columns: usize,
-    card_width: f32,
-    cover_height: f32,
-    row_height: f32,
-    detail_width: f32,
-}
-
-fn responsive_grid_layout(viewport_width: f32) -> ResponsiveGridLayout {
-    let detail_width = if viewport_width >= 1_100. {
-        330.
-    } else if viewport_width >= 760. {
-        270.
-    } else {
-        (viewport_width * 0.38).clamp(90., 205.)
-    };
-    let available_width = (viewport_width - detail_width - 40.).max(1.);
-    let columns = (((available_width + 16.) / 220.).floor() as usize).clamp(1, 4);
-    let gap_width = 16. * (columns.saturating_sub(1) as f32);
-    let card_width = ((available_width - gap_width) / columns as f32).max(1.);
-    let cover_height = (card_width * 0.58).clamp(72., 220.);
-    ResponsiveGridLayout {
-        columns,
-        card_width,
-        cover_height,
-        row_height: cover_height + 76.,
-        detail_width,
-    }
-}
-
-fn game_card(
-    game: &Game,
+fn nav_button(
+    label: &'static str,
     selected: bool,
-    width: f32,
-    cover_height: f32,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl gpui::IntoElement {
-    let accent = if selected {
-        rgba(RED << 8 | 0xff)
-    } else {
-        rgba(0xffffff12)
-    };
-    let mut cover = div()
-        .h(px(cover_height))
+    div()
+        .id(SharedString::from(format!("nav-{label}")))
         .w_full()
         .flex()
-        .items_end()
-        .p_3()
-        .rounded_t_lg()
-        .bg(rgba(0x28282fff));
-    if let Some(banner) = game.banner.as_ref().filter(|path| path.is_file()) {
-        cover = cover.child(
-            img(banner.clone())
-                .size_full()
-                .object_fit(ObjectFit::Contain),
-        );
-    } else {
-        let initials = game
-            .name
-            .split_whitespace()
-            .filter_map(|word| word.chars().next())
-            .take(2)
-            .collect::<String>();
-        cover = cover.child(
-            div()
-                .text_size(px(32.))
-                .text_color(rgba(0xffffff60))
-                .child(initials),
-        );
-    }
-    div()
-        .id(game.id.clone())
-        .w(px(width))
-        .h(px(cover_height + 76.))
-        .flex_none()
-        .rounded_lg()
-        .overflow_hidden()
-        .border_1()
-        .border_color(accent)
-        .bg(rgb(PANEL_LIGHT))
+        .items_center()
+        .gap_3()
+        .px_3()
+        .py_2()
+        .rounded_md()
         .cursor(gpui::CursorStyle::PointingHand)
-        .hover(|this| this.bg(rgba(0x2d2d35ff)))
+        .bg(if selected {
+            rgba(RED << 8 | 0x1f)
+        } else {
+            rgba(0)
+        })
+        .text_color(if selected { rgb(TEXT) } else { rgb(MUTED) })
+        .hover(|this| this.bg(rgba(0xffffff0c)))
         .on_click(on_click)
-        .child(cover)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .p_3()
-                .child(div().truncate().child(game.name.clone()))
-                .child(
-                    div().text_size(px(11.)).text_color(rgb(MUTED)).child(
+        .child(div().w(px(4.)).h(px(4.)).rounded_full().bg(if selected {
+            rgba(RED << 8 | 0xff)
+        } else {
+            rgba(0xffffff35)
+        }))
+        .child(label)
+}
+
+fn sidebar_action(
+    label: &'static str,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl gpui::IntoElement {
+    div()
+        .id(SharedString::from(format!("sidebar-{label}")))
+        .w_full()
+        .px_2()
+        .py_2()
+        .rounded_md()
+        .cursor(gpui::CursorStyle::PointingHand)
+        .text_size(px(12.))
+        .text_color(rgb(MUTED))
+        .hover(|this| this.text_color(rgb(TEXT)).bg(rgba(0xffffff08)))
+        .on_click(on_click)
+        .child(label)
+}
+
+fn game_row(
+    game: &Game,
+    selected: bool,
+    height: f32,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl gpui::IntoElement {
+    let mut row = div()
+        .id(game.id.clone())
+        .w_full()
+        .h(px(height))
+        .flex()
+        .items_center()
+        .gap_4()
+        .px_2()
+        .border_b_1()
+        .border_color(rgba(0xffffff0d))
+        .cursor(gpui::CursorStyle::PointingHand)
+        .bg(if selected {
+            rgba(RED << 8 | 0x12)
+        } else {
+            rgba(0)
+        })
+        .hover(|this| this.bg(rgba(0xffffff08)))
+        .on_click(on_click);
+    row = row.child(game_artwork(game.banner.clone(), 112., height - 18.));
+    row.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .flex_1()
+            .min_w_0()
+            .child(div().truncate().child(game.name.clone()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(11.))
+                    .text_color(rgb(MUTED))
+                    .child(
                         game.proton_name(&crate::model::LauncherConfig::default())
                             .to_owned(),
-                    ),
-                ),
-        )
+                    )
+                    .child(div().w(px(3.)).h(px(3.)).rounded_full().bg(rgb(MUTED)))
+                    .child(format!("{} launches", game.launch_count)),
+            ),
+    )
+    .child(
+        div()
+            .px_3()
+            .text_size(px(12.))
+            .text_color(if selected { rgb(RED) } else { rgb(MUTED) })
+            .child("Open"),
+    )
 }
 
-fn format_duration(seconds: u64) -> String {
-    let hours = seconds / 3600;
-    let minutes = (seconds % 3600) / 60;
-    if hours > 0 {
-        format!("{hours}h {minutes}m")
-    } else {
-        format!("{minutes}m")
-    }
-}
-
-fn detail_row(label: &str, value: impl Into<String>) -> impl gpui::IntoElement {
-    div()
+fn game_artwork(path: Option<PathBuf>, width: f32, height: f32) -> impl gpui::IntoElement {
+    let mut artwork = div()
+        .w(px(width))
+        .h(px(height))
+        .flex_none()
         .flex()
-        .justify_between()
-        .gap_3()
-        .text_size(px(12.))
-        .child(div().text_color(rgb(MUTED)).child(label.to_owned()))
-        .child(div().truncate().child(value.into()))
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .bg(rgb(PANEL_LIGHT));
+    if let Some(path) = path.filter(|path| path.is_file()) {
+        artwork = artwork.child(img(path).size_full().object_fit(ObjectFit::Cover));
+    } else {
+        artwork = artwork.child(
+            div()
+                .text_size(px(22.))
+                .text_color(rgba(0xffffff50))
+                .child("OF"),
+        );
+    }
+    artwork
+}
+
+fn settings_section(title: &'static str) -> gpui::Div {
+    div().flex().flex_col().gap_0().child(
+        div()
+            .pb_2()
+            .text_size(px(12.))
+            .text_color(rgb(RED))
+            .child(title),
+    )
 }
 
 fn setting_row(label: &str, value: String) -> impl gpui::IntoElement {
     div()
         .flex()
-        .flex_col()
-        .gap_1()
-        .p_3()
-        .rounded_md()
-        .bg(rgba(0xffffff08))
+        .items_start()
+        .justify_between()
+        .gap_6()
+        .py_3()
+        .border_b_1()
+        .border_color(rgba(0xffffff0d))
         .child(
             div()
-                .text_size(px(12.))
+                .w(px(180.))
+                .flex_none()
                 .text_color(rgb(MUTED))
                 .child(label.to_owned()),
         )
-        .child(div().child(value))
+        .child(div().flex_1().min_w_0().text_color(rgb(TEXT)).child(value))
 }
 
 fn toggle_row(
@@ -1411,10 +1623,11 @@ fn toggle_row(
         .flex()
         .items_center()
         .justify_between()
-        .p_3()
-        .rounded_md()
-        .bg(rgba(0xffffff08))
-        .child(label.to_owned())
+        .gap_6()
+        .py_3()
+        .border_b_1()
+        .border_color(rgba(0xffffff0d))
+        .child(div().text_color(rgb(MUTED)).child(label.to_owned()))
         .child(action_button(
             if enabled { "On" } else { "Off" },
             enabled,
@@ -1424,27 +1637,15 @@ fn toggle_row(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
-    fn responsive_layout_scales_columns_with_window_width() {
-        let narrow = responsive_grid_layout(640.);
-        let medium = responsive_grid_layout(1_100.);
-        let wide = responsive_grid_layout(1_800.);
-
-        assert_eq!(narrow.columns, 1);
-        assert_eq!(medium.columns, 3);
-        assert_eq!(wide.columns, 4);
-        assert!(narrow.card_width > 0.);
-        assert!(medium.card_width > 0.);
-        assert!(wide.card_width > 0.);
+    fn compact_windows_drop_the_sidebar() {
+        assert!(!super::show_sidebar(759.));
+        assert!(super::show_sidebar(760.));
     }
 
     #[test]
-    fn responsive_layout_always_keeps_detail_panel_inside_window() {
-        for width in [320., 480., 640., 900., 1_200., 2_000.] {
-            let layout = responsive_grid_layout(width);
-            assert!(layout.detail_width + layout.card_width + 40. <= width + 1.);
-        }
+    fn library_rows_get_more_breathing_room_on_wide_windows() {
+        assert_eq!(super::library_row_height(900.), 78.);
+        assert_eq!(super::library_row_height(1_000.), 84.);
     }
 }
