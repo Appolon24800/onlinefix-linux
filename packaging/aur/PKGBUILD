@@ -1,0 +1,26 @@
+_pkgname=onlinefix-linux-launcher
+pkgname=$_pkgname
+pkgver=1.0.0_alpha1
+pkgrel=1
+pkgdesc='Linux launcher for games with custom multiplayer fixes'
+arch=('x86_64')
+url='https://github.com/Appolon24800/onlinefix-linux'
+license=('AGPL3')
+depends=('steam')
+makedepends=('rust')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/Appolon24800/onlinefix-linux/archive/refs/tags/v${pkgver//_/-}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "onlinefix-linux-${pkgver//_/-}"
+  cargo build --release --locked
+}
+
+package() {
+  cd "onlinefix-linux-${pkgver//_/-}"
+  install -Dm755 target/release/onlinefix-linux "$pkgdir/usr/bin/onlinefix-linux"
+  install -Dm644 packaging/appimage/onlinefix-linux.desktop \
+    "$pkgdir/usr/share/applications/onlinefix-linux.desktop"
+  install -Dm644 packaging/appimage/onlinefix-linux.png \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/onlinefix-linux.png"
+}

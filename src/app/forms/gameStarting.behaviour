@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<behaviours>
-  <target id="background">
-    <behaviour radius="18.313953488372" type="behaviour\custom\GaussianBlurEffectBehaviour" when="ALWAYS"/>
-  </target>
-  <target id="label">
-    <behaviour color="#000000b4" offsetX="0" offsetY="0" radius="10" spread="0" type="behaviour\custom\DropShadowEffectBehaviour" when="ALWAYS"/>
-  </target>
-</behaviours>

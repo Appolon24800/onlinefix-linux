@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OnlineFix Linux
+Comment=Launch games with OnlineFix Linux
+Exec=onlinefix-linux
+Icon=onlinefix-linux
+Categories=Game;
+Terminal=false
